@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <title>Nachtschicht Montage</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="/ui/logo.svg">
+  <link rel="stylesheet" href="/ui/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="/ui/logo.svg" alt="">
+      <div>
+        <h1>Nachtschicht Montage</h1>
+        <span>Rainbow Six Siege · Kills im Takt</span>
+      </div>
+    </div>
+    <div class="pill" id="scanPill"><span class="dot"></span><span id="scanText">Bereit</span></div>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <section class="card">
+        <h3>Spieler</h3>
+        <label class="field">Ingame-Name
+          <input id="name" placeholder="z. B. MissBunnyxo" autocomplete="off" spellcheck="false">
+        </label>
+      </section>
+
+      <section class="card">
+        <h3>Aufnahmen</h3>
+        <button class="btn primary wide" id="addVideos">＋ Aufnahmen hinzufügen</button>
+        <div class="divider"></div>
+        <label class="switch">
+          <input type="checkbox" id="watchEnabled"><span class="slider"></span>
+          <span>Ordner überwachen</span>
+        </label>
+        <div class="path" id="watchFolder">Kein Ordner gewählt</div>
+        <button class="btn ghost small" id="pickWatch">Ordner wählen</button>
+        <p class="hint">Neue Aufnahmen in diesem Ordner werden automatisch nach Kills durchsucht.</p>
+      </section>
+
+      <section class="card">
+        <h3>Speicherort</h3>
+        <div class="path" id="outDir"></div>
+        <button class="btn ghost small" id="pickOut">Ändern</button>
+      </section>
+    </aside>
+
+    <section class="content">
+      <nav class="tabs">
+        <button class="tab active" data-tab="library">Bibliothek <span class="badge" id="killBadge">0</span></button>
+        <button class="tab" data-tab="montage">Montage <span class="badge" id="clipBadge">0</span></button>
+      </nav>
+
+      <!-- Bibliothek -->
+      <div class="panel" id="tab-library">
+        <div class="toolbar">
+          <div class="seg" id="libFilter">
+            <button data-v="all" class="on">Alle Kills</button>
+            <button data-v="hs">Nur Headshots</button>
+          </div>
+          <div class="spacer"></div>
+          <span class="muted" id="selCount">0 ausgewählt</span>
+          <button class="btn ghost small" id="selAll">Alle auswählen</button>
+          <button class="btn ghost small" id="selNone">Keine</button>
+        </div>
+        <div id="recordings" class="recordings"></div>
+        <div class="empty" id="libEmpty">
+          <img src="/ui/logo.svg" alt="">
+          <h2>Noch keine Aufnahmen</h2>
+          <p>Füge links deine Rainbow-Six-Aufnahmen hinzu oder lass deinen Aufnahmeordner überwachen.</p>
+        </div>
+      </div>
+
+      <!-- Montage -->
+      <div class="panel" id="tab-montage" hidden>
+        <div class="grid2">
+          <section class="card">
+            <h3>Song</h3>
+            <div class="song">
+              <div class="song-icon">♫</div>
+              <div class="song-info">
+                <div class="song-name" id="songName">Kein Song gewählt</div>
+                <div class="muted" id="songMeta"></div>
+              </div>
+              <button class="btn ghost small" id="pickMusic">Song wählen</button>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="useDrop"><span class="slider"></span>
+              <span>Erster Kill genau auf den Drop</span>
+            </label>
+            <label class="field inline" id="startField">Song ab Sekunde
+              <input type="number" id="musicStart" min="0" step="0.5">
+            </label>
+          </section>
+
+          <section class="card">
+            <h3>Schnitt</h3>
+            <div class="row">
+              <span class="label">Modus</span>
+              <div class="seg" id="mode">
+                <button data-v="auto">Automatisch</button>
+                <button data-v="single">Jeder Kill einzeln</button>
+                <button data-v="multi">Nur Multikills</button>
+              </div>
+            </div>
+            <div class="row">
+              <span class="label">Multikill bis</span>
+              <input type="range" id="gap" min="2" max="15" step="0.5">
+              <span class="value" id="gapVal"></span>
+            </div>
+            <div class="row">
+              <span class="label">Schnitte</span>
+              <div class="seg" id="beatStep">
+                <button data-v="1">Jeder Beat</button>
+                <button data-v="2">Jeder 2.</button>
+                <button data-v="4">Jeder 4.</button>
+              </div>
+            </div>
+            <div class="row">
+              <span class="label">Spielsound</span>
+              <input type="range" id="gameVolume" min="0" max="100" step="5">
+              <span class="value" id="gameVolumeVal"></span>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="onlyHs"><span class="slider"></span>
+              <span>Nur Headshots verwenden</span>
+            </label>
+          </section>
+        </div>
+
+        <div class="toolbar">
+          <h3 class="inline-title">Clips</h3>
+          <span class="muted">Ziehen zum Umsortieren · Bild anklicken für Vorschau</span>
+          <div class="spacer"></div>
+          <button class="btn ghost small" id="replan">Neu planen</button>
+        </div>
+        <div id="clips" class="clips"></div>
+        <div class="empty small" id="clipsEmpty">
+          <p>Wähle in der Bibliothek Kills aus – hier erscheinen dann deine Clips.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="actionbar">
+    <div class="job">
+      <div class="job-text" id="jobText">Bereit für deine Montage.</div>
+      <div class="progress"><div id="jobBar"></div></div>
+    </div>
+    <div class="result" id="result" hidden>
+      <button class="btn ghost" id="playResult">▶ Ansehen</button>
+      <button class="btn ghost" id="showResult">Im Ordner zeigen</button>
+    </div>
+    <button class="btn ghost" id="cancelBtn" hidden>Abbrechen</button>
+    <button class="btn primary big" id="buildBtn">Montage erstellen</button>
+  </footer>
+  <div class="powered">Powered by Kadika</div>
+
+  <dialog id="player">
+    <div class="player-head"><span id="playerTitle">Vorschau</span><button class="btn ghost small" id="closePlayer">✕</button></div>
+    <video id="playerVideo" controls playsinline></video>
+  </dialog>
+  <div id="toasts"></div>
+
+  <script src="/ui/app.js"></script>
+</body>
+</html>

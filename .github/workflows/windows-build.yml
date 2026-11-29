@@ -1,0 +1,67 @@
+name: Windows-Programm bauen
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+
+      - name: Bausteine installieren
+        run: uv sync --group build
+
+      - name: Programm bauen (PyInstaller)
+        run: >
+          uv run pyinstaller --noconfirm --windowed
+          --name "Nachtschicht Montage"
+          --icon assets/icon.ico
+          --add-data "ui;ui"
+          --add-data "montage/headshot.png;montage"
+          --collect-all rapidocr_onnxruntime
+          --collect-all librosa
+          --collect-all imageio_ffmpeg
+          --collect-all onnxruntime
+          --collect-all webview
+          main.py
+
+      - name: Selbsttest der fertigen .exe
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist/Nachtschicht Montage/Nachtschicht Montage.exe" `
+               -ArgumentList "--selftest", "$PWD/selbsttest.txt" -Wait -PassThru
+          Get-Content selbsttest.txt
+          if ($p.ExitCode -ne 0) { throw "Selbsttest fehlgeschlagen" }
+
+      - name: Installationsprogramm bauen (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc "/DAppVersion=1.0.${{ github.run_number }}" installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup fehlgeschlagen" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nachtschicht-Montage-Setup
+          path: Output/Nachtschicht-Montage-Setup.exe
+
+      - name: Als Release veröffentlichen
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = "v1.0.${{ github.run_number }}"
+          gh release create $v "Output/Nachtschicht-Montage-Setup.exe" `
+            --title "Nachtschicht Montage $v" `
+            --notes "Installationsprogramm herunterladen und doppelklicken. Powered by Kadika."
