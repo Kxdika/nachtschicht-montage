@@ -74,8 +74,14 @@ class AppState:
                 "kills": [{"id": f"{r['id']}-{i}", "t": k["t"], "victim": k.get("victim", ""),
                            "headshot": bool(k.get("headshot"))} for i, k in enumerate(r.get("kills", []))],
             })
+        job = dict(self.job)
+        job["eta"] = None
+        if job["running"] and job.get("started"):
+            elapsed = time.time() - job["started"]
+            if job["progress"] >= 0.08 and elapsed >= 3:
+                job["eta"] = elapsed * (1 - job["progress"]) / job["progress"]
         return {"settings": self.settings, "recordings": recs, "scan": self.lib.scan_state(),
-                "job": self.job, "logs": list(self.logs)[-40:]}
+                "job": job, "logs": list(self.logs)[-40:]}
 
     def api_settings(self, body):
         old = dict(self.settings)
@@ -181,7 +187,8 @@ class AppState:
         os.makedirs(s["out_dir"], exist_ok=True)
         out_path = pipeline.output_name(s["out_dir"])
         self.cancel.clear()
-        self.job = {"running": True, "progress": 0.0, "message": "Starte …", "result": None, "error": None}
+        self.job = {"running": True, "progress": 0.0, "message": "Starte …", "result": None,
+                    "error": None, "started": time.time()}
 
         def progress(f, msg):
             self.job["progress"], self.job["message"] = f, msg
@@ -310,10 +317,12 @@ def make_handler(state):
             if url.path in ("/", "/index.html"):
                 return _send_file(self, os.path.join(state.ui_dir, "index.html"), "text/html; charset=utf-8")
             if url.path.startswith("/ui/"):
-                name = os.path.basename(url.path)
-                path = os.path.join(state.ui_dir, name)
-                if os.path.isfile(path):
-                    return _send_file(self, path)
+                # Nur Dateien innerhalb des ui-Ordners ausliefern (auch Unterordner wie fonts/).
+                root = os.path.realpath(state.ui_dir)
+                path = os.path.realpath(os.path.join(root, urllib.parse.unquote(url.path[4:])))
+                if path.startswith(root + os.sep) and os.path.isfile(path):
+                    ctype = "font/ttf" if path.endswith(".ttf") else None
+                    return _send_file(self, path, ctype)
                 return self._json({"error": "nicht gefunden"}, 404)
             if not self._authorized(query):
                 return self._json({"error": "nicht erlaubt"}, 403)

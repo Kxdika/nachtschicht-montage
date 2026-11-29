@@ -36,8 +36,12 @@ class Library:
         self.cancel_scan = threading.Event()
         self.scanning = None          # Pfad der gerade durchsuchten Aufnahme
         self.scan_progress = (0.0, "")
+        self.scan_started = 0.0
+        self.scan_length = None       # Länge der gerade durchsuchten Aufnahme (Sekunden)
         self.data = {"recordings": {}, "next_id": 1,
-                     "watch": {"folder": "", "enabled": False, "since": 0}}
+                     "watch": {"folder": "", "enabled": False, "since": 0},
+                     # Sekunden Rechenzeit pro Sekunde Aufnahme (wird nach jeder Suche angepasst)
+                     "speed": 0.6}
         self._load()
         threading.Thread(target=self._scan_worker, daemon=True).start()
         threading.Thread(target=self._watch_worker, daemon=True).start()
@@ -82,9 +86,13 @@ class Library:
                 if p in self.data["recordings"] or not p.lower().endswith(VIDEO_EXT) or not os.path.isfile(p):
                     continue
                 st = os.stat(p)
+                try:
+                    duration = ff.probe(p)["duration"]   # für die Restzeit-Schätzung
+                except Exception:
+                    duration = None
                 self.data["recordings"][p] = {
                     "id": self.data["next_id"], "path": p, "name": os.path.basename(p),
-                    "size": st.st_size, "mtime": st.st_mtime, "duration": None,
+                    "size": st.st_size, "mtime": st.st_mtime, "duration": duration,
                     "status": "wartet", "error": None, "kills": [],
                 }
                 self.data["next_id"] += 1
@@ -123,6 +131,8 @@ class Library:
                 rec["status"] = "sucht"
                 self.scanning = path
                 self.scan_progress = (0.0, "Starte …")
+                self.scan_started = time.time()
+                self.scan_length = rec.get("duration")
             name = self._player_name()
             self.cancel_scan.clear()
             try:
@@ -136,6 +146,11 @@ class Library:
                         rec["width"], rec["height"] = result["info"]["width"], result["info"]["height"]
                         rec["kills"] = result["kills"]
                         rec["status"] = "fertig"
+                        elapsed = time.time() - self.scan_started
+                        # Nur echte Suchen (nicht aus dem Zwischenspeicher) für das Tempo nutzen.
+                        if rec["duration"] and elapsed > 10:
+                            measured = elapsed / rec["duration"]
+                            self.data["speed"] = round(0.5 * self.data.get("speed", 0.6) + 0.5 * measured, 3)
                         self.log(f"{rec['name']}: {len(result['kills'])} Kills")
             except InterruptedError:
                 with self.lock:
@@ -158,11 +173,23 @@ class Library:
         self.scan_progress = (frac, msg)
 
     def scan_state(self):
+        """Aktueller Stand der Suche inkl. geschätzter Restzeit (Sekunden)."""
         with self.lock:
-            waiting = sum(1 for r in self.data["recordings"].values() if r["status"] == "wartet")
+            speed = self.data.get("speed", 0.6)
+            waiting = [r for r in self.data["recordings"].values() if r["status"] == "wartet"]
+            eta = None
+            if self.scanning:
+                p = self.scan_progress[0]
+                elapsed = time.time() - self.scan_started
+                if p >= 0.03 and elapsed >= 5:
+                    eta = elapsed * (1 - p) / p                  # aus dem bisherigen Tempo
+                elif self.scan_length:
+                    eta = self.scan_length * speed * (1 - p)    # aus früheren Suchen
+            rest = sum((r.get("duration") or 0) * speed for r in waiting)
+            total = (eta or 0) + rest if (eta is not None or rest) else None
             return {"current": os.path.basename(self.scanning) if self.scanning else None,
                     "progress": self.scan_progress[0], "message": self.scan_progress[1],
-                    "waiting": waiting}
+                    "waiting": len(waiting), "eta": eta, "eta_total": total}
 
     # ---------- Ordner-Überwachung ----------
     def set_watch(self, folder=None, enabled=None):

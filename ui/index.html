@@ -4,16 +4,16 @@
   <meta charset="utf-8">
   <title>Nachtschicht Montage</title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <link rel="icon" href="/ui/logo.svg">
+  <link rel="icon" href="/ui/logo.jpg">
   <link rel="stylesheet" href="/ui/app.css">
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <img src="/ui/logo.svg" alt="">
+      <img src="/ui/logo.jpg" alt="NS">
       <div>
-        <h1>Nachtschicht Montage</h1>
-        <span>Rainbow Six Siege · Kills im Takt</span>
+        <h1 class="silver">Nachtschicht Montage</h1>
+        <span><span class="accent-line"></span>Rainbow Six Siege · Kills im Takt</span>
       </div>
     </div>
     <div class="pill" id="scanPill"><span class="dot"></span><span id="scanText">Bereit</span></div>
@@ -68,7 +68,7 @@
         </div>
         <div id="recordings" class="recordings"></div>
         <div class="empty" id="libEmpty">
-          <img src="/ui/logo.svg" alt="">
+          <img src="/ui/logo.jpg" alt="NS">
           <h2>Noch keine Aufnahmen</h2>
           <p>Füge links deine Rainbow-Six-Aufnahmen hinzu oder lass deinen Aufnahmeordner überwachen.</p>
         </div>
@@ -157,7 +157,7 @@
     <button class="btn ghost" id="cancelBtn" hidden>Abbrechen</button>
     <button class="btn primary big" id="buildBtn">Montage erstellen</button>
   </footer>
-  <div class="powered">Powered by Kadika</div>
+  <div class="powered">Powered by <b>Kadika</b></div>
 
   <dialog id="player">
     <div class="player-head"><span id="playerTitle">Vorschau</span><button class="btn ghost small" id="closePlayer">✕</button></div>

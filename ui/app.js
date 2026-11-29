@@ -7,6 +7,14 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const media = (path, params) => path + "?" + new URLSearchParams({ ...params, token });
 const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
 const fmtPrecise = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
+// Restzeit lesbar: "noch ca. 4 Min", "noch < 1 Min", "noch ca. 1 Std 10 Min"
+function fmtEta(sec) {
+  if (sec == null || !isFinite(sec)) return "Restzeit wird berechnet …";
+  if (sec < 60) return "noch < 1 Min";
+  const min = Math.round(sec / 60);
+  if (min < 60) return `noch ca. ${min} Min`;
+  return `noch ca. ${Math.floor(min / 60)} Std ${min % 60} Min`;
+}
 
 async function api(name, body = {}) {
   const r = await fetch("/api/" + name, {
@@ -149,7 +157,7 @@ function renderLibrary(force = false) {
     return `<div class="rec">
       <div class="rec-head">
         <div class="rec-main"><div class="rec-title" title="${esc(r.path)}">${esc(r.name)}</div><div class="rec-meta">${esc(meta)}</div></div>
-        <span class="status ${r.status}">${STATUS[r.status] || r.status}${scanning ? " · " + Math.round(S.scan.progress * 100) + " %" : ""}</span>
+        <span class="status ${r.status}">${STATUS[r.status] || r.status}${scanning ? ` · ${Math.round(S.scan.progress * 100)} % · ${fmtEta(S.scan.eta)}` : ""}</span>
         <button class="icon-btn" title="Neu durchsuchen" data-rescan="${r.id}">↻</button>
         <button class="icon-btn" title="Aus Bibliothek entfernen" data-remove="${r.id}">✕</button>
       </div>
@@ -368,7 +376,7 @@ function renderJob() {
   $("#cancelBtn").hidden = !j.running;
   $("#result").hidden = j.running || !j.result;
   $("#jobBar").style.width = `${Math.round((j.running || j.result ? j.progress : 0) * 100)}%`;
-  if (j.running) $("#jobText").textContent = j.message || "Arbeite …";
+  if (j.running) $("#jobText").textContent = (j.message || "Arbeite …") + (j.eta != null ? ` · ${fmtEta(j.eta)}` : "");
   else if (j.error) $("#jobText").textContent = "Fehler: " + j.error;
   else if (j.result) $("#jobText").textContent = "Fertig: " + j.result.split(/[\\/]/).pop();
   if (!firstLoad && state !== lastJobState) {
@@ -382,7 +390,9 @@ function renderScan() {
   const sc = S.scan;
   const pill = $("#scanPill");
   let text = "Bereit";
-  if (sc.current) text = `Durchsuche ${sc.current} · ${Math.round(sc.progress * 100)} %` + (sc.waiting ? ` · ${sc.waiting} warten` : "");
+  if (sc.current) text = sc.waiting
+      ? `Durchsuche ${sc.waiting + 1} Aufnahmen · alle fertig ${fmtEta(sc.eta_total).replace("noch ", "in ")}`
+      : `Durchsuche ${sc.current} · ${Math.round(sc.progress * 100)} % · ${fmtEta(sc.eta)}`;
   else if (sc.waiting) text = `${sc.waiting} Aufnahme(n) warten`;
   else if (S.settings.watch_enabled && S.settings.watch_folder) text = "Überwacht: " + S.settings.watch_folder.split(/[\\/]/).pop();
   if (!S.settings.name) text = "Bitte Ingame-Namen eintragen";
@@ -404,7 +414,7 @@ async function poll() {
   }
   if (firstLoad) {
     fillSettings(S.settings);
-    await loadMusic();
+    loadMusic();   // nicht abwarten: die Bibliothek soll sofort erscheinen
   }
   renderLibrary();
   renderScan();
