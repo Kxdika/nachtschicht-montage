@@ -19,10 +19,11 @@ import numpy as np
 
 from . import ffmpeg as ff
 
-VERSION = 4
+VERSION = 5
 # Killfeed-Bereich relativ zur Bildgröße (x0, y0, x1, y1): oben rechts.
 REGION = (0.55, 0.20, 0.97, 0.52)
-COARSE_FPS = 2.0
+COARSE_FPS = 1.0          # eine Killfeed-Zeile steht mehrere Sekunden: 1 Bild/s reicht
+OCR_HEIGHT = 480          # Killfeed-Ausschnitt vor dem Lesen immer auf diese Höhe bringen
 NAME_THRESHOLD = 0.8      # wie ähnlich der gelesene Text dem Namen sein muss
 VICTIM_SIMILARITY = 0.6   # gleiche Killfeed-Zeile über mehrere Bilder erkennen
 SAME_ROW_GAP = 6.0        # so lange darf eine Zeile "verschwinden", ohne neu zu zählen
@@ -37,7 +38,10 @@ def get_ocr():
     global _ocr
     if _ocr is None:
         from rapidocr_onnxruntime import RapidOCR
-        _ocr = RapidOCR()
+        # Standard wäre: jedes Bild auf mind. 736 px kurze Seite vergrößern (für Fotos gedacht).
+        # Der Ausschnitt kommt schon in OCR_HEIGHT (480 px) – das ist für Killfeed-Text
+        # genauso zuverlässig, aber deutlich schneller (gemessen: 145 statt 251 ms je Bild).
+        _ocr = RapidOCR(det_limit_side_len=OCR_HEIGHT, det_limit_type="min")
     return _ocr
 
 
@@ -120,6 +124,11 @@ def kill_labels(rows, name_n):
 
 def _scan_rows(rows, name_n):
     kills, deaths, details, labels = [], [], [], []
+
+    def is_self(text_n):
+        # Teile des eigenen Namens (z. B. "unnyxo") sind nie ein Gegner.
+        return text_n in name_n or similar(text_n, name_n) >= 0.6
+
     for row in rows:
         for k, it in enumerate(row):
             text_n = norm(it["text"])
@@ -127,10 +136,16 @@ def _scan_rows(rows, name_n):
             if score < NAME_THRESHOLD:
                 continue
             after, before = text_n[e:], text_n[:s]
-            right = [norm(x["text"]) for x in row[k + 1:]]
-            right = [x for x in right if len(x) >= 3]
+            # Gegner: echte Textfelder RECHTS neben dem Namen (keine überlappenden
+            # Doppel-Erkennungen des eigenen Namens).
+            right_items = [x for x in row[k + 1:]
+                           if x["x0"] >= it["x1"] - 0.3 * it["h"]
+                           and len(norm(x["text"])) >= 3 and not is_self(norm(x["text"]))]
+            right = [norm(x["text"]) for x in right_items]
             left = [norm(x["text"]) for x in row[:k]]
-            left = [x for x in left if len(x) >= 3]
+            left = [x for x in left if len(x) >= 3 and not is_self(x)]
+            if len(after) >= 3 and is_self(after):
+                after = ""
             y0 = min(x["y0"] for x in row)
             y1 = max(x["y1"] for x in row)
             if len(after) >= 3:          # Name und Gegner in einem Textfeld
@@ -141,7 +156,7 @@ def _scan_rows(rows, name_n):
                 details.append((after, name_end, it["x1"], y0, y1))
             elif right:                  # Gegner steht rechts daneben
                 kills.append(right[0])
-                victim_item = next(x for x in row[k + 1:] if norm(x["text"]) == right[0])
+                victim_item = right_items[0]
                 labels.append(clean_label(victim_item["text"]))
                 # Das ⊕ wird manchmal als Buchstabe in das Gegner-Textfeld gelesen ("D MrKocur…"),
                 # deshalb bis in den Anfang des Gegnernamens hinein suchen.
@@ -210,7 +225,9 @@ def crop_box(info):
 def read_frames(path, box, start=0.0, duration=None, fps=None):
     """Ausgeschnittene Bilder (BGR) aus dem Video lesen."""
     x, y, w, h = box
-    vf = f"crop={w}:{h}:{x}:{y}" + (f",fps={fps}" if fps else "")
+    # Einheitliche Größe für die Texterkennung (1080p wird vergrößert, 4K verkleinert).
+    ow = int(round(w * OCR_HEIGHT / h / 2)) * 2
+    vf = f"crop={w}:{h}:{x}:{y},scale={ow}:{OCR_HEIGHT}" + (f",fps={fps}" if fps else "")
     args = ["-hwaccel", "auto", "-ss", f"{max(0.0, start):.3f}", "-i", path]
     if duration:
         args += ["-t", f"{duration:.3f}"]
@@ -218,13 +235,13 @@ def read_frames(path, box, start=0.0, duration=None, fps=None):
     args += ["-an", "-sn", "-vf", vf, "-fps_mode", "passthrough",
              "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
     proc = ff.popen(args)
-    size = w * h * 3
+    size = ow * OCR_HEIGHT * 3
     try:
         while True:
             buf = proc.stdout.read(size)
             if len(buf) < size:
                 break
-            yield np.frombuffer(buf, np.uint8).reshape(h, w, 3)
+            yield np.frombuffer(buf, np.uint8).reshape(OCR_HEIGHT, ow, 3)
     finally:
         proc.stdout.close()
         proc.kill()
@@ -276,17 +293,35 @@ def _refine(path, info, box, ev, name_n):
         names = kills if ev["kind"] == "kill" else deaths
         return any(ev["kind"] == "death" or similar(v, ev["victim"]) >= VICTIM_SIMILARITY for v in names)
 
+    cache = {}
+
+    def seen(i):
+        if i not in cache:
+            cache[i] = present(i)
+        return cache[i]
+
+    def stable(i):
+        # Gegen einzelne Lesefehler: die Zeile muss auch im nächsten oder übernächsten Bild da sein.
+        return seen(i) and any(seen(j) for j in (i + 1, i + 2) if j < len(frames))
+
     lo, hi = 0, len(frames) - 1
-    if not present(hi):
+    if not (seen(hi) or seen(hi - 1)):
         return ev["first"]
-    if present(lo):
+    if stable(lo):
         return start
     while hi - lo > 1:
         mid = (lo + hi) // 2
-        if present(mid):
+        if seen(mid):
             hi = mid
         else:
             lo = mid
+    # Fehlgriff (nur kurz gelesen) -> zum nächsten stabil sichtbaren Bild weitergehen.
+    while hi < len(frames) - 1 and not stable(hi):
+        hi += 1
+    # Übersehene Bilder direkt davor prüfen (Zeile war evtl. schon früher da).
+    for j in range(hi - 1, max(-1, hi - 4), -1):
+        if seen(j):
+            hi = j
     return (first_frame + hi) / fps
 
 
@@ -324,7 +359,7 @@ def detect(path, player_name, progress=lambda f, msg: None, cancel=lambda: False
         t = n / COARSE_FPS
         kills, deaths, _details, labels = _scan_rows(parse_rows(read_text(frame)), name_n)
         tracker.update(t, kills, deaths, dict(zip(kills, labels)))
-        if n % 10 == 0:
+        if n % 5 == 0:
             found = sum(1 for e in tracker.events if e["kind"] == "kill" and e["hits"] >= MIN_HITS)
             progress(min(0.95, 0.95 * n / expected), f"Durchsuche Aufnahme … {int(t // 60)}:{int(t % 60):02d} – {found} Kills")
 

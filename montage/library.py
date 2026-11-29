@@ -37,6 +37,7 @@ class Library:
         self.scanning = None          # Pfad der gerade durchsuchten Aufnahme
         self.scan_progress = (0.0, "")
         self.scan_started = 0.0
+        self.scan_t0 = None           # Zeitpunkt/Fortschritt der ersten Meldung (nach dem Laden)
         self.scan_length = None       # Länge der gerade durchsuchten Aufnahme (Sekunden)
         self.data = {"recordings": {}, "next_id": 1,
                      "watch": {"folder": "", "enabled": False, "since": 0},
@@ -45,6 +46,13 @@ class Library:
         self._load()
         threading.Thread(target=self._scan_worker, daemon=True).start()
         threading.Thread(target=self._watch_worker, daemon=True).start()
+        # Neue Erkennungs-Version (z. B. nach einem Update): alles einmal neu durchsuchen.
+        if self.data.get("detect_version") != detect.VERSION:
+            for rec in self.data["recordings"].values():
+                rec["status"] = "wartet"
+                rec["error"] = None
+            self.data["detect_version"] = detect.VERSION
+            self.save()
         # Unterbrochene Suchen nach einem Neustart fortsetzen.
         for rec in self.recordings():
             if rec["status"] in ("wartet", "sucht"):
@@ -132,6 +140,7 @@ class Library:
                 self.scanning = path
                 self.scan_progress = (0.0, "Starte …")
                 self.scan_started = time.time()
+                self.scan_t0 = None
                 self.scan_length = rec.get("duration")
             name = self._player_name()
             self.cancel_scan.clear()
@@ -170,6 +179,8 @@ class Library:
                 self.save()
 
     def _progress(self, frac, msg):
+        if self.scan_t0 is None:
+            self.scan_t0 = (time.time(), frac)
         self.scan_progress = (frac, msg)
 
     def scan_state(self):
@@ -180,9 +191,10 @@ class Library:
             eta = None
             if self.scanning:
                 p = self.scan_progress[0]
-                elapsed = time.time() - self.scan_started
-                if p >= 0.03 and elapsed >= 5:
-                    eta = elapsed * (1 - p) / p                  # aus dem bisherigen Tempo
+                t0, p0 = self.scan_t0 or (time.time(), p)
+                elapsed = time.time() - t0               # ab der ersten Meldung (ohne Ladezeit)
+                if p - p0 >= 0.03 and elapsed >= 5:
+                    eta = elapsed * (1 - p) / (p - p0)           # aus dem bisherigen Tempo
                 elif self.scan_length:
                     eta = self.scan_length * speed * (1 - p)    # aus früheren Suchen
             rest = sum((r.get("duration") or 0) * speed for r in waiting)
